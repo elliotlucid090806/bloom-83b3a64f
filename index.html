@@ -56,15 +56,26 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 @keyframes breathe{50%{opacity:.4}}
 .pill{appearance:none;height:auto;font:600 15px/1 system-ui,-apple-system,Roboto,sans-serif;letter-spacing:.05em;color:#ffe6f0;padding:15px 24px;border-radius:999px;border:1px solid rgba(255,140,190,.5);background:rgba(70,12,36,.55);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);box-shadow:0 0 26px rgba(255,79,147,.35),inset 0 0 12px rgba(255,120,170,.15);cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .pill:active{transform:scale(.96)}
-#playBtn{position:fixed;left:50%;bottom:calc(4.5vh + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:5;opacity:0;pointer-events:none;transition:opacity 1.4s}
+#playBtn{position:fixed;left:50%;bottom:calc(4.5vh + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:7;opacity:0;pointer-events:none;transition:opacity 1.4s}
 #playBtn:active{transform:translateX(-50%) scale(.96)}
 #playBtn.on{opacity:1;pointer-events:auto;animation:breathe 3s ease-in-out infinite}
 #playHud{position:fixed;left:0;right:0;bottom:calc(3.5vh + env(safe-area-inset-bottom));z-index:5;display:flex;flex-direction:column;align-items:center;gap:12px;opacity:0;pointer-events:none;transition:opacity .8s}
 #playHud.on{opacity:1}
-#playHud .row{display:flex;gap:10px;pointer-events:auto}
+#playHud .row{display:flex;gap:10px;pointer-events:none}
+#playHud.on .row{pointer-events:auto}
+#playHud:not(.on){visibility:hidden;transition:opacity .8s,visibility 0s .8s}
 #playHud .sm{font-size:13px;padding:11px 16px}
 #help{margin:0;text-align:center;font:12px/1.6 ui-monospace,"DejaVu Sans Mono",monospace;letter-spacing:.12em;color:#ffb3cf;text-shadow:0 0 10px #ff4f93;transition:opacity 1.5s}
 #help.off{opacity:0}
+#gate{position:fixed;inset:0;z-index:8;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#000;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent;transition:opacity 1.6s;user-select:none;-webkit-user-select:none}
+#gate p{margin:0;font:16px/1 ui-monospace,"DejaVu Sans Mono",monospace;letter-spacing:.34em;color:#ffb3cf;text-shadow:0 0 14px #ff4f93;animation:breathe 2.6s ease-in-out infinite}
+#gate p b{color:#ff6fa5;font-weight:400}
+#gate small{font:11px/1 ui-monospace,"DejaVu Sans Mono",monospace;letter-spacing:.3em;color:#ff9cc2;opacity:.55}
+#gate.off{opacity:0;pointer-events:none}
+#snd{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));z-index:6;width:44px;height:44px;padding:0;border-radius:50%;justify-content:center;color:#ffd6e6;border:1px solid rgba(255,140,190,.45);background:rgba(70,12,36,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 0 18px rgba(255,79,147,.3);opacity:0;pointer-events:none;transition:opacity 1.2s,transform .1s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#snd.on{opacity:.9;pointer-events:auto}
+#snd .x{display:none}
+#snd.muted .x{display:inline}#snd.muted .w{display:none}#snd.muted{opacity:.6}
 #stage{cursor:pointer;touch-action:none;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
 #err{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;color:#ffb3c8;white-space:pre-wrap;font:13px ui-monospace,monospace}
 #err[hidden]{display:none}
@@ -74,6 +85,8 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 <body>
 <div id="stage"><canvas id="cv"></canvas></div>
 
+<div id="gate"><p>tap to open <b>♡</b></p><small>sound on ♪</small></div>
+<button id="snd" aria-label="Mute music"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path class="w" d="M15.6 8.6a4.8 4.8 0 0 1 0 6.8M18.3 5.9a8.6 8.6 0 0 1 0 12.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="x" d="M15.8 9.4l5.2 5.2M21 9.4l-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
 <div id="hint">tap the rose <b>♡</b></div>
 <button id="playBtn" class="pill">✿ Start interactive mode</button>
 <div id="playHud"><p id="help">drag to turn · pinch to zoom · two fingers to move<br>double-tap to zoom in</p>
@@ -2834,6 +2847,69 @@ layout();
 addEventListener('resize', layout);
 
 let t = 0, playing = true, last = performance.now(), frame = 0, exporting = false, mode = 'story';
+let gated = !/(^|[#&])(ui|t|d)=/.test(location.hash);
+if (!gated) $('gate').remove();
+
+/* ── music: gapless, seamless loop (the next play starts under the song's own fade-out) */
+const song = (() => {
+  let ctx = null, master = null, buf = null, wanted = false, muted = false, next = 0, s0 = 0, s1 = 0, timer = 0, first = true;
+  const XF = 1.5;   // overlap of the fading tail with the fresh start
+  async function load() {
+    try {
+      const el = $('song-data'), b64 = el.textContent.replace(/\/\*@@SONG@@\*\//, '').trim();
+      let data;
+      if (b64) { const bin = atob(b64); data = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i); data = data.buffer; }
+      else data = await (await fetch(el.dataset.src)).arrayBuffer();
+      ensure();
+      buf = await new Promise((res, rej) => ctx.decodeAudioData(data, res, rej));
+      const c0 = buf.getChannelData(0), c1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : c0, th = 0.0015, n = buf.length;
+      let a = 0; while (a < n && Math.abs(c0[a]) < th && Math.abs(c1[a]) < th) a++;
+      let z = n - 1; while (z > a && Math.abs(c0[z]) < th && Math.abs(c1[z]) < th) z--;
+      s0 = a / buf.sampleRate; s1 = (z + 1) / buf.sampleRate;
+      if (wanted) begin();
+    } catch (e) { console.warn('music unavailable', e); }
+  }
+  function ensure() {
+    if (ctx) return;
+    const AC = window.AudioContext || window.webkitAudioContext; ctx = new AC({ latencyHint: 'playback' });
+    master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+  }
+  function voice(when) {
+    const src = ctx.createBufferSource(), g = ctx.createGain(), len = s1 - s0;
+    src.buffer = buf; src.connect(g); g.connect(master);
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(1, when + 0.025);
+    g.gain.setValueAtTime(1, when + len - 0.08); g.gain.linearRampToValueAtTime(0, when + len);
+    src.start(when, s0); src.stop(when + len + 0.02);
+    next = when + len - XF;
+  }
+  function pump() { if (buf && ctx.state === 'running' && ctx.currentTime > next - 3) voice(Math.max(next, ctx.currentTime + 0.05)); }
+  function begin() {
+    if (!buf || timer) return;
+    voice(ctx.currentTime + 0.08); timer = setInterval(pump, 400);
+    fade();
+  }
+  function fade() {
+    if (!master) return;
+    const now = ctx.currentTime, v = muted ? 0 : 0.9;
+    master.gain.cancelScheduledValues(now); master.gain.setValueAtTime(master.gain.value, now);
+    master.gain.linearRampToValueAtTime(v, now + (first && !muted ? 2.2 : 0.45)); if (!muted) first = false;
+  }
+  return {
+    load,
+    start() { wanted = true; ensure(); ctx.resume().catch(() => {}); if (buf) begin(); },
+    toggle() { muted = !muted; if (ctx) { ctx.resume().catch(() => {}); fade(); } return muted; },
+    hide(h) { if (!ctx || !wanted) return; h ? ctx.suspend() : ctx.resume(); },
+  };
+})();
+const snd = $('snd');
+snd.addEventListener('click', e => { e.stopPropagation(); snd.classList.toggle('muted', song.toggle()); snd.setAttribute('aria-label', snd.classList.contains('muted') ? 'Unmute music' : 'Mute music'); });
+document.addEventListener('visibilitychange', () => song.hide(document.hidden));
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', song.load); else song.load();
+if (gated) $('gate').addEventListener('click', e => {
+  e.stopPropagation(); gated = false; last = performance.now(); song.start();
+  $('gate').classList.add('off'); snd.classList.add('on'); setTimeout(() => $('gate').remove(), 1800);
+});
+else snd.classList.add('on');
 const look = [0, 0], lookT = [0, 0], playBtn = $('playBtn'), playHud = $('playHud'), help = $('help');
 const view = { zoom: 1, roll: 0, cx: 0, cy: 0 }, viewT = { zoom: 1, roll: 0, cx: 0, cy: 0 }, orbit = [0, 0], orbitT = [0, 0], orbitV = [0, 0];
 let hintTxt = '';
@@ -2861,7 +2937,7 @@ function toStory(atMessage) {
 function tick(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   if (!exporting) {
-    if (playing) t += dt;
+    if (playing && !gated) t += dt;
     if (mode === 'story') {
       const k = Math.min(1, dt * 2.5); look[0] += (lookT[0] - look[0]) * k; look[1] += (lookT[1] - look[1]) * k;
       renderer.look = look;
@@ -3024,5 +3100,6 @@ addEventListener('error', e => { $('err').hidden = false; $('err').textContent =
 window.bloom = { seek: x => { t = x; }, pause: () => { playing = false; }, play: () => { playing = true; }, trigger: d => renderer.setTrigger(d), release: d => renderer.release(d), startPlay, toStory, view, orbit, renderer, exportVideo };
 })();
 </script>
+<script type="text/plain" id="song-data" data-src="song.mp3">/*@@SONG@@*/</script>
 </body>
 </html>
