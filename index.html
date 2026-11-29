@@ -72,6 +72,8 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 #gate p b{color:#ff6fa5;font-weight:400}
 #gate small{font:11px/1 ui-monospace,"DejaVu Sans Mono",monospace;letter-spacing:.3em;color:#ff9cc2;opacity:.55}
 #gate.off{opacity:0;pointer-events:none}
+#gate .nojs{display:none;max-width:280px;text-align:center;font:14px/1.5 system-ui,sans-serif;color:#ffd0e2}#gate .nojs span{display:block;font-size:34px;color:#ff6fa5;margin-bottom:12px}#gate .nojs i{color:#ff9cc2;font-style:normal;font-size:12px}
+#gate.fail p,#gate.fail small{display:none}#gate.fail .nojs{display:block}
 #snd{position:fixed;top:calc(14px + env(safe-area-inset-top));right:calc(14px + env(safe-area-inset-right));z-index:6;width:44px;height:44px;padding:0;border-radius:50%;justify-content:center;color:#ffd6e6;border:1px solid rgba(255,140,190,.45);background:rgba(70,12,36,.5);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);box-shadow:0 0 18px rgba(255,79,147,.3);opacity:0;pointer-events:none;transition:opacity 1.2s,transform .1s;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #snd.on{opacity:.9;pointer-events:auto}
 #snd .x{display:none}
@@ -85,7 +87,9 @@ input[type=range]::-moz-range-thumb{width:15px;height:15px;border:0;border-radiu
 <body>
 <div id="stage"><canvas id="cv"></canvas></div>
 
-<div id="gate"><p>tap to open <b>♡</b></p><small>sound on ♪</small></div>
+<div id="gate"><p>tap to open <b>♡</b></p><small>sound on ♪</small>
+<div class="nojs"><span>♡</span>This viewer can't play it.<br><br>Please open this file in <b>Chrome</b><br>or <b>Samsung Internet</b>.<br><br><i>(this viewer has JavaScript turned off)</i></div></div>
+<noscript><style>#gate p,#gate small{display:none}#gate .nojs{display:block}</style></noscript>
 <button id="snd" aria-label="Mute music"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M3.5 9.2h3.8L12.5 5v14l-5.2-4.2H3.5z" fill="currentColor"/><path class="w" d="M15.6 8.6a4.8 4.8 0 0 1 0 6.8M18.3 5.9a8.6 8.6 0 0 1 0 12.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="x" d="M15.8 9.4l5.2 5.2M21 9.4l-5.2 5.2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
 <div id="hint">tap the rose <b>♡</b></div>
 <button id="playBtn" class="pill">✿ Start interactive mode</button>
@@ -2833,7 +2837,7 @@ const cv = $('cv'), hint = $('hint');
 const LOOK = { density: 80, glow: 0.75, palette: 'rose', dust: true };
 let renderer;
 try { renderer = new BloomRenderer(cv); renderer.apply(LOOK); }
-catch (e) { $('err').hidden = false; $('err').textContent = 'Could not start.\n\n' + e.message; console.error(e); return; }
+catch (e) { console.error(e); const g = $('gate'); if (g) g.classList.add('fail'); else { $('err').hidden = false; $('err').textContent = 'Could not start.\n\n' + e.message; } return; }
 
 function layout() {
   let cw = innerWidth, ch = innerWidth * 16 / 9;
@@ -2858,7 +2862,10 @@ const song = (() => {
     try {
       const el = $('song-data'), b64 = el.textContent.replace(/\/\*@@SONG@@\*\//, '').trim();
       let data;
-      if (b64) { const bin = atob(b64); data = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) data[i] = bin.charCodeAt(i); data = data.buffer; }
+      if (b64) {
+        try { data = await (await fetch('data:audio/mpeg;base64,' + b64)).arrayBuffer(); }
+        catch (e) { const bin = atob(b64); const u8 = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); data = u8.buffer; }
+      }
       else data = await (await fetch(el.dataset.src)).arrayBuffer();
       ensure();
       buf = await new Promise((res, rej) => ctx.decodeAudioData(data, res, rej));
@@ -2896,7 +2903,7 @@ const song = (() => {
   }
   return {
     load,
-    start() { wanted = true; ensure(); ctx.resume().catch(() => {}); if (buf) begin(); },
+    start() { wanted = true; try { ensure(); ctx.resume().catch(() => {}); if (buf) begin(); } catch (e) { console.warn('audio', e); } },
     toggle() { muted = !muted; if (ctx) { ctx.resume().catch(() => {}); fade(); } return muted; },
     hide(h) { if (!ctx || !wanted) return; h ? ctx.suspend() : ctx.resume(); },
   };
@@ -2905,10 +2912,16 @@ const snd = $('snd');
 snd.addEventListener('click', e => { e.stopPropagation(); snd.classList.toggle('muted', song.toggle()); snd.setAttribute('aria-label', snd.classList.contains('muted') ? 'Unmute music' : 'Mute music'); });
 document.addEventListener('visibilitychange', () => song.hide(document.hidden));
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', song.load); else song.load();
-if (gated) $('gate').addEventListener('click', e => {
-  e.stopPropagation(); gated = false; last = performance.now(); song.start();
-  $('gate').classList.add('off'); snd.classList.add('on'); setTimeout(() => $('gate').remove(), 1800);
-});
+if (gated) {
+  const gate = $('gate'), open = e => {
+    e.stopPropagation(); if (e.cancelable) e.preventDefault();
+    if (!gated) return;
+    gated = false; last = performance.now();
+    gate.classList.add('off'); snd.classList.add('on'); setTimeout(() => gate.remove(), 1800);
+    try { song.start(); } catch (err) { console.warn(err); }
+  };
+  gate.addEventListener('pointerup', open); gate.addEventListener('click', open); gate.addEventListener('touchend', open, { passive: false });
+}
 else snd.classList.add('on');
 const look = [0, 0], lookT = [0, 0], playBtn = $('playBtn'), playHud = $('playHud'), help = $('help');
 const view = { zoom: 1, roll: 0, cx: 0, cy: 0 }, viewT = { zoom: 1, roll: 0, cx: 0, cy: 0 }, orbit = [0, 0], orbitT = [0, 0], orbitV = [0, 0];
